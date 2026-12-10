@@ -114,6 +114,9 @@ protected:
   float _tolerance;
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::Path>::SharedPtr _raw_plan_publisher;
   double _max_planning_time;
+  // Plan on a copy of the costmap taken at the start of each plan, leaving the costmap free
+  bool _plan_on_costmap_snapshot{false};
+  std::unique_ptr<nav2_costmap_2d::Costmap2D> _costmap_snapshot;
   double _lookup_table_size;
   bool _debug_visualizations;
   rclcpp_lifecycle::LifecyclePublisher<visualization_msgs::msg::MarkerArray>::SharedPtr
