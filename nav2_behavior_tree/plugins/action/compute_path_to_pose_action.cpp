@@ -40,28 +40,43 @@ void ComputePathToPoseAction::on_tick()
 BT::NodeStatus ComputePathToPoseAction::on_success()
 {
   setOutput("path", result_.result->path);
+  last_path_goal_ = goal_.goal;
+  has_last_path_ = true;
   return BT::NodeStatus::SUCCESS;
 }
 
 BT::NodeStatus ComputePathToPoseAction::on_aborted()
 {
-  nav_msgs::msg::Path empty_path;
-  setOutput("path", empty_path);
+  bool keep_last_path = false;
+  getInput("keep_last_path_on_failure", keep_last_path);
+  // A path computed earlier for this same goal stays on the port, so that its users can
+  // carry on while planning is retried. A path to any other goal is never kept.
+  const bool same_goal = has_last_path_ &&
+    goal_.goal.header.frame_id == last_path_goal_.header.frame_id &&
+    goal_.goal.pose == last_path_goal_.pose;
+  if (!keep_last_path || !same_goal) {
+    clearPath();
+  }
   return BT::NodeStatus::FAILURE;
 }
 
 BT::NodeStatus ComputePathToPoseAction::on_cancelled()
 {
-  nav_msgs::msg::Path empty_path;
-  setOutput("path", empty_path);
+  clearPath();
   return BT::NodeStatus::SUCCESS;
 }
 
 void ComputePathToPoseAction::halt()
 {
+  clearPath();
+  BtActionNode::halt();
+}
+
+void ComputePathToPoseAction::clearPath()
+{
   nav_msgs::msg::Path empty_path;
   setOutput("path", empty_path);
-  BtActionNode::halt();
+  has_last_path_ = false;
 }
 
 }  // namespace nav2_behavior_tree

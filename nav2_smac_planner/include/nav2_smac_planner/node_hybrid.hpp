@@ -511,6 +511,9 @@ public:
   thread_local static ObstacleHeuristicQueue obstacle_heuristic_queue;
 
   thread_local static std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros;
+  // A planner's own copy of the costmap for the plan in progress on this thread. When
+  // set, the obstacle heuristic reads it instead of the costmap of costmap_ros
+  thread_local static nav2_costmap_2d::Costmap2D * costmap_snapshot;
   // Dubin / Reeds-Shepp lookup and size for dereferencing; owned per planner, bound per plan
   thread_local static const LookupTable * dist_heuristic_lookup_table;
   thread_local static float size_lookup;
