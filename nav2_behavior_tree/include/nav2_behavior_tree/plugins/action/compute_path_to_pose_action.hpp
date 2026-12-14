@@ -81,8 +81,21 @@ public:
         BT::InputPort<std::string>(
           "planner_id", "",
           "Mapped name to the planner plugin type to use"),
+        BT::InputPort<bool>(
+          "keep_last_path_on_failure", false,
+          "When planning fails, keep the last path computed for the same goal on the path port"),
       });
   }
+
+protected:
+  /**
+   * @brief Put an empty path on the path port
+   */
+  void clearPath();
+
+  // Goal of the path this node last put on the path port, if that path is still there
+  geometry_msgs::msg::PoseStamped last_path_goal_;
+  bool has_last_path_{false};
 };
 
 }  // namespace nav2_behavior_tree

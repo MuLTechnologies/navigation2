@@ -115,6 +115,9 @@ void SmacPlannerLattice::configure(
     _search_info.footprint_score_mode = FootprintScoreMode::CENTER;
   }
   nav2_util::declare_parameter_if_not_declared(
+    node, name + ".plan_on_costmap_snapshot", rclcpp::ParameterValue(false));
+  node->get_parameter(name + ".plan_on_costmap_snapshot", _plan_on_costmap_snapshot);
+  nav2_util::declare_parameter_if_not_declared(
     node, name + ".non_straight_penalty", rclcpp::ParameterValue(1.05));
   node->get_parameter(name + ".non_straight_penalty", _search_info.non_straight_penalty);
   nav2_util::declare_parameter_if_not_declared(
@@ -336,16 +339,39 @@ nav_msgs::msg::Path SmacPlannerLattice::createPlan(
 
   std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(_costmap->getMutex()));
 
+  // Holding the costmap for a whole search keeps it from updating and keeps out every
+  // other planner that shares it. With plan_on_costmap_snapshot the search runs on a copy
+  // taken here and the costmap is released: the plan is as of this moment either way.
+  nav2_costmap_2d::Costmap2D * costmap = _costmap;
+  if (_plan_on_costmap_snapshot) {
+    if (_costmap_snapshot) {
+      *_costmap_snapshot = *_costmap;
+    } else {
+      _costmap_snapshot = std::make_unique<nav2_costmap_2d::Costmap2D>(*_costmap);
+    }
+    costmap = _costmap_snapshot.get();
+  }
+  _collision_checker.setCostmap(costmap);
+  // The heuristic reads the same costmap; back to the default when this plan ends
+  NodeHybrid::costmap_snapshot = _plan_on_costmap_snapshot ? costmap : nullptr;
+  struct SnapshotReset
+  {
+    ~SnapshotReset() {NodeHybrid::costmap_snapshot = nullptr;}
+  } snapshot_reset;
+
   // Set collision checker and costmap information
   _collision_checker.setFootprint(
     _costmap_ros->getRobotFootprint(),
     _costmap_ros->getUseRadius(),
     findCircumscribedCost(_costmap_ros));
+  if (_plan_on_costmap_snapshot) {
+    lock.unlock();
+  }
   _a_star->setCollisionChecker(&_collision_checker);
 
   // Set starting point, in A* bin search coordinates
   float mx_start, my_start, mx_goal, my_goal;
-  if (!_costmap->worldToMapContinuous(
+  if (!costmap->worldToMapContinuous(
     start.pose.position.x,
     start.pose.position.y,
     mx_start,
@@ -360,7 +386,7 @@ nav_msgs::msg::Path SmacPlannerLattice::createPlan(
     NodeLattice::motion_table.getClosestAngularBin(tf2::getYaw(start.pose.orientation)));
 
   // Set goal point, in A* bin search coordinates
-  if (!_costmap->worldToMapContinuous(
+  if (!costmap->worldToMapContinuous(
     goal.pose.position.x,
     goal.pose.position.y,
     mx_goal,
@@ -415,7 +441,7 @@ nav_msgs::msg::Path SmacPlannerLattice::createPlan(
   // Note: All exceptions thrown are handled by the planner server and returned to the action
   if (!_a_star->createPath(
       path, num_iterations,
-      _tolerance / static_cast<float>(_costmap->getResolution()), cancel_checker, expansions.get()))
+      _tolerance / static_cast<float>(costmap->getResolution()), cancel_checker, expansions.get()))
   {
     if (_debug_visualizations) {
       auto now = _clock->now();
@@ -448,7 +474,7 @@ nav_msgs::msg::Path SmacPlannerLattice::createPlan(
   plan.poses.reserve(path.size());
   geometry_msgs::msg::PoseStamped last_pose = pose;
   for (int i = path.size() - 1; i >= 0; --i) {
-    pose.pose = getWorldCoords(path[i].x, path[i].y, _costmap);
+    pose.pose = getWorldCoords(path[i].x, path[i].y, costmap);
     pose.pose.orientation = getWorldOrientation(path[i].theta);
     if (fabs(pose.pose.position.x - last_pose.pose.position.x) < 1e-4 &&
       fabs(pose.pose.position.y - last_pose.pose.position.y) < 1e-4 &&
@@ -515,7 +541,7 @@ nav_msgs::msg::Path SmacPlannerLattice::createPlan(
 
   // Smooth plan
   if (_smoother && num_iterations > 1) {
-    _smoother->smooth(plan, _costmap, time_remaining);
+    _smoother->smooth(plan, costmap, time_remaining);
   }
 
 #ifdef BENCHMARK_TESTING
@@ -613,6 +639,8 @@ SmacPlannerLattice::dynamicParametersCallback(std::vector<rclcpp::Parameter> par
       } else if (param_name == _name + ".allow_reverse_expansion") {
         reinit_a_star = true;
         _search_info.allow_reverse_expansion = parameter.as_bool();
+      } else if (param_name == _name + ".plan_on_costmap_snapshot") {
+        _plan_on_costmap_snapshot = parameter.as_bool();
       } else if (param_name == _name + ".smooth_path") {
         if (parameter.as_bool()) {
           reinit_smoother = true;

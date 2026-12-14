@@ -40,6 +40,7 @@ thread_local HybridMotionTable NodeHybrid::motion_table;
 thread_local float NodeHybrid::size_lookup = 0;
 thread_local const LookupTable * NodeHybrid::dist_heuristic_lookup_table = nullptr;
 thread_local std::shared_ptr<nav2_costmap_2d::Costmap2DROS> NodeHybrid::costmap_ros = nullptr;
+thread_local nav2_costmap_2d::Costmap2D * NodeHybrid::costmap_snapshot = nullptr;
 thread_local ObstacleHeuristicQueue NodeHybrid::obstacle_heuristic_queue;
 
 // Each of these tables are the projected motion models through
@@ -505,7 +506,7 @@ void NodeHybrid::resetObstacleHeuristic(
   // erosion of path quality after even modest smoothing. The error would be no more
   // than 0.05 * normalized cost. Since this is just a search prior, there's no loss in generality
   costmap_ros = costmap_ros_i;
-  auto costmap = costmap_ros->getCostmap();
+  auto costmap = costmap_snapshot ? costmap_snapshot : costmap_ros->getCostmap();
 
   // Clear lookup table
   unsigned int size = 0u;
@@ -557,7 +558,7 @@ float NodeHybrid::getObstacleHeuristic(
   const float & cost_penalty)
 {
   // If already expanded, return the cost
-  auto costmap = costmap_ros->getCostmap();
+  auto costmap = costmap_snapshot ? costmap_snapshot : costmap_ros->getCostmap();
   unsigned int size_x = 0u;
   unsigned int size_y = 0u;
   if (motion_table.downsample_obstacle_heuristic) {
