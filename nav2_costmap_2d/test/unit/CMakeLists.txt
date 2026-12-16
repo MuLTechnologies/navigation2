@@ -56,3 +56,10 @@ target_link_libraries(denoise_layer_test
   ${PROJECT_NAME}::nav2_costmap_2d_core
   ${PROJECT_NAME}::layers
 )
+
+find_package(rosgraph_msgs REQUIRED)
+ament_add_gtest(costmap_publisher_test costmap_publisher_test.cpp)
+target_link_libraries(costmap_publisher_test
+  ${PROJECT_NAME}::nav2_costmap_2d_core
+  ${rosgraph_msgs_TARGETS}
+)
