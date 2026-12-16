@@ -54,15 +54,19 @@ Costmap2DPublisher::Costmap2DPublisher(
   Costmap2D * costmap,
   std::string global_frame,
   std::string topic_name,
-  bool always_send_full_costmap)
+  bool always_send_full_costmap,
+  double full_costmap_period)
 : costmap_(costmap),
   global_frame_(global_frame),
   topic_name_(topic_name),
   active_(false),
-  always_send_full_costmap_(always_send_full_costmap)
+  always_send_full_costmap_(always_send_full_costmap),
+  full_costmap_period_(full_costmap_period)
 {
   auto node = parent.lock();
   clock_ = node->get_clock();
+  // Same clock type as clock_->now(), so the two can be subtracted.
+  last_full_publish_ = clock_->now();
   logger_ = node->get_logger();
 
   auto custom_qos = rclcpp::QoS(rclcpp::KeepLast(1)).transient_local().reliable();
@@ -189,15 +193,30 @@ void Costmap2DPublisher::publishCostmap()
   }
   float resolution = costmap_->getResolution();
 
-  if (always_send_full_costmap_ || grid_resolution != resolution ||
+  const bool full_required = always_send_full_costmap_ || grid_resolution != resolution ||
     grid_width != costmap_->getSizeInCellsX() ||
     grid_height != costmap_->getSizeInCellsY() ||
     saved_origin_x_ != costmap_->getOriginX() ||
-    saved_origin_y_ != costmap_->getOriginY())
+    saved_origin_y_ != costmap_->getOriginY();
+
+  // Periodic full grid: only when someone listens to it, so subscribers of the updates alone
+  // keep getting every update.
+  bool full_periodic = false;
+  if (!full_required && full_costmap_period_ > 0.0 &&
+    costmap_pub_->get_subscription_count() > 0)
   {
+    const auto now = clock_->now();
+    full_periodic = !full_costmap_sent_ ||
+      now < last_full_publish_ ||  // time moved backwards, e.g. a switch to sim time
+      (now - last_full_publish_).seconds() >= full_costmap_period_;
+  }
+
+  if (full_required || full_periodic) {
     if (costmap_pub_->get_subscription_count() > 0) {
       prepareGrid();
       costmap_pub_->publish(std::move(grid_));
+      last_full_publish_ = clock_->now();
+      full_costmap_sent_ = true;
     }
   } else if (x0_ < xn_) {
     if (costmap_update_pub_->get_subscription_count() > 0) {

@@ -65,13 +65,19 @@ class Costmap2DPublisher
 public:
   /**
    * @brief  Constructor for the Costmap2DPublisher
+   * @param always_send_full_costmap Publish the full grid on every publish, never an update
+   * @param full_costmap_period When not always sending the full grid: also publish the full grid
+   * at least every this many seconds, and updates in between, so late subscribers (and bags
+   * played from the middle) catch up. 0 (default): full grid only when the size, resolution or
+   * origin changes, as in upstream nav2.
    */
   Costmap2DPublisher(
     const nav2_util::LifecycleNode::WeakPtr & parent,
     Costmap2D * costmap,
     std::string global_frame,
     std::string topic_name,
-    bool always_send_full_costmap = false);
+    bool always_send_full_costmap = false,
+    double full_costmap_period = 0.0);
 
   /**
    * @brief  Destructor
@@ -156,6 +162,10 @@ private:
   double saved_origin_y_;
   bool active_;
   bool always_send_full_costmap_;
+  double full_costmap_period_;
+  // When the last full grid was published (valid once full_costmap_sent_ is true).
+  rclcpp::Time last_full_publish_;
+  bool full_costmap_sent_{false};
 
   // Publisher for translated costmap values as msg::OccupancyGrid used in visualization
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::OccupancyGrid>::SharedPtr costmap_pub_;

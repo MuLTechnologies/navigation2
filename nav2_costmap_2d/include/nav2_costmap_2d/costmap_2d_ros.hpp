@@ -372,6 +372,7 @@ protected:
    */
   void getParameters();
   bool always_send_full_costmap_{false};
+  double full_costmap_period_{0.0};
   std::string footprint_;
   float footprint_padding_{0};
   std::string global_frame_;       ///< The global frame for the costmap
