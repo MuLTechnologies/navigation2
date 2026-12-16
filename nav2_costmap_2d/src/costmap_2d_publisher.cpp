@@ -199,8 +199,7 @@ void Costmap2DPublisher::publishCostmap()
     saved_origin_x_ != costmap_->getOriginX() ||
     saved_origin_y_ != costmap_->getOriginY();
 
-  // Periodic full grid: only when someone listens to it, so subscribers of the updates alone
-  // keep getting every update.
+  // Periodic full grid: only built when someone listens to it.
   bool full_periodic = false;
   if (!full_required && full_costmap_period_ > 0.0 &&
     costmap_pub_->get_subscription_count() > 0)
@@ -218,7 +217,11 @@ void Costmap2DPublisher::publishCostmap()
       last_full_publish_ = clock_->now();
       full_costmap_sent_ = true;
     }
-  } else if (x0_ < xn_) {
+  }
+  // An update does not fit a grid whose size, resolution or origin changed, so skip it then. A
+  // periodic full grid still sends the update: a subscriber of the updates alone would otherwise
+  // miss the changes of that cycle for good.
+  if (!full_required && x0_ < xn_) {
     if (costmap_update_pub_->get_subscription_count() > 0) {
       std::unique_lock<Costmap2D::mutex_t> lock(*(costmap_->getMutex()));
       // Publish Just an Update

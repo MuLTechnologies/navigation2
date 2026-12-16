@@ -67,9 +67,9 @@ public:
    * @brief  Constructor for the Costmap2DPublisher
    * @param always_send_full_costmap Publish the full grid on every publish, never an update
    * @param full_costmap_period When not always sending the full grid: also publish the full grid
-   * at least every this many seconds, and updates in between, so late subscribers (and bags
-   * played from the middle) catch up. 0 (default): full grid only when the size, resolution or
-   * origin changes, as in upstream nav2.
+   * at least every this many seconds, so late subscribers (and bags played from the middle) catch
+   * up. Updates are still published on every publish. 0 (default): full grid only when the size,
+   * resolution or origin changes, as in upstream nav2.
    */
   Costmap2DPublisher(
     const nav2_util::LifecycleNode::WeakPtr & parent,
