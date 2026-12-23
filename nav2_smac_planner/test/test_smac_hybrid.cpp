@@ -153,6 +153,79 @@ TEST(SmacTest, test_smac_se2)
   nodeSE2.reset();
 }
 
+// A plan is as of the moment it is requested: the costmap changing during the search (as it does
+// while a large map is redrawn after a clear) must not change it, nor leave the search without
+// its obstacle heuristic.
+TEST(SmacTest, test_smac_se2_costmap_changes_during_plan)
+{
+  rclcpp_lifecycle::LifecycleNode::SharedPtr nodeSE2 =
+    std::make_shared<rclcpp_lifecycle::LifecycleNode>("SmacSE2Test");
+
+  std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros =
+    std::make_shared<nav2_costmap_2d::Costmap2DROS>("global_costmap");
+  costmap_ros->on_configure(rclcpp_lifecycle::State());
+
+  // 20 x 20 m, with a wall between start and goal that is open only at its far end
+  nav2_costmap_2d::Costmap2D * costmap = costmap_ros->getCostmap();
+  auto draw_costmap = [&]() {
+      costmap->resizeMap(400, 400, 0.05, 0.0, 0.0);
+      for (unsigned int my = 0; my != 400; my++) {
+        for (unsigned int mx = 0; mx != 400; mx++) {
+          const bool wall = mx >= 198 && mx < 202 && my < 340;
+          costmap->setCost(
+            mx, my, wall ? nav2_costmap_2d::LETHAL_OBSTACLE : nav2_costmap_2d::FREE_SPACE);
+        }
+      }
+    };
+
+  nodeSE2->declare_parameter("test.smooth_path", rclcpp::ParameterValue(false));
+  auto planner = std::make_unique<HybridWrap>();
+  planner->configure(nodeSE2, "test", nullptr, costmap_ros);
+  planner->activate();
+
+  geometry_msgs::msg::PoseStamped start, goal;
+  start.pose.position.x = 5.0;
+  start.pose.position.y = 3.0;
+  start.pose.orientation.w = 1.0;
+  goal.pose.position.x = 15.0;
+  goal.pose.position.y = 3.0;
+  goal.pose.orientation.w = 1.0;
+
+  draw_costmap();
+  const nav_msgs::msg::Path expected = planner->createPlan(start, goal, []() {return false;});
+  ASSERT_GT(expected.poses.size(), 1u);
+
+  // The cancel checker is first called before the first node is expanded
+  draw_costmap();
+  bool changed = false;
+  auto change_costmap = [&]() {
+      if (!changed) {
+        for (unsigned int i = 0; i != 400 * 400; i++) {
+          costmap->getCharMap()[i] = nav2_costmap_2d::LETHAL_OBSTACLE;
+        }
+        changed = true;
+      }
+      return false;
+    };
+  nav_msgs::msg::Path plan;
+  EXPECT_NO_THROW(plan = planner->createPlan(start, goal, change_costmap));
+  EXPECT_TRUE(changed);
+  ASSERT_EQ(plan.poses.size(), expected.poses.size());
+  for (unsigned int i = 0; i != plan.poses.size(); i++) {
+    EXPECT_EQ(plan.poses[i].pose, expected.poses[i].pose);
+  }
+
+  // Only for the plan in progress: later plans on this thread must not read the old copy
+  EXPECT_EQ(nav2_smac_planner::NodeHybrid::costmap_snapshot, nullptr);
+
+  planner->deactivate();
+  planner->cleanup();
+  planner.reset();
+  costmap_ros->on_cleanup(rclcpp_lifecycle::State());
+  costmap_ros.reset();
+  nodeSE2.reset();
+}
+
 TEST(SmacTest, test_smac_se2_reconfigure)
 {
   rclcpp_lifecycle::LifecycleNode::SharedPtr nodeSE2 =

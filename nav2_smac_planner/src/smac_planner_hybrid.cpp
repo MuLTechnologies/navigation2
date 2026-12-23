@@ -400,6 +400,15 @@ nav_msgs::msg::Path SmacPlannerHybrid::createPlan(
   // Now use a pointer to point to the newly created copy
   nav2_costmap_2d::Costmap2D * costmap = &local_costmap_copy;
 
+  // The obstacle heuristic must read this copy too. The costmap is released before the search,
+  // and on a large map an update takes seconds: a heuristic built from a half-redrawn costmap
+  // finds no way to the goal, and the search runs undirected until max_planning_time.
+  NodeHybrid::costmap_snapshot = &local_costmap_copy;
+  struct SnapshotReset
+  {
+    ~SnapshotReset() {NodeHybrid::costmap_snapshot = nullptr;}
+  } snapshot_reset;
+
   nav2_costmap_2d::Footprint footprint = _costmap_ros->getRobotFootprint();
 
   if (_costmap_downsampler) {
