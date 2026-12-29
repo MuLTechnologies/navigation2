@@ -137,6 +137,13 @@ protected:
     const geometry_msgs::msg::Pose & goal, nav2_core::GoalChecker * goal_checker);
 
   /**
+   * @brief Speed to seed the rollouts with: the last command while the robot reports no motion
+   * but was commanded to move (stall_aware_start), otherwise the measured speed
+   * @param robot_speed Measured speed of the robot
+   */
+  geometry_msgs::msg::Twist stallAwareSpeed(const geometry_msgs::msg::Twist & robot_speed);
+
+  /**
    * @brief Obtain the main controller's parameters
    */
   void getParams();
@@ -254,6 +261,11 @@ protected:
   models::Path path_;
   geometry_msgs::msg::Pose goal_;
   Eigen::ArrayXf costs_;
+
+  /// Last command returned by evalControl; zeroed on reset
+  geometry_msgs::msg::Twist last_command_;
+  /// Whether the last cycle was seeded from last_command_, for logging transitions
+  bool stall_seeding_{false};
 
   CriticData critics_data_ = {
     state_, generated_trajectories_, path_, goal_,
