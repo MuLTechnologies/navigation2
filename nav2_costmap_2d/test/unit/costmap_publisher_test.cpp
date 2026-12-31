@@ -18,12 +18,16 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "rclcpp/rclcpp.hpp"
 #include "rosgraph_msgs/msg/clock.hpp"
@@ -59,11 +63,25 @@ struct Counts
   int updates = 0;
 };
 
+// An extra subscriber to the full grid, recording the stamp of every grid it receives.
+struct GridProbe
+{
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr sub;
+  std::vector<int64_t> stamps;
+
+  bool received(int64_t stamp_ns) const
+  {
+    return std::find(stamps.begin(), stamps.end(), stamp_ns) != stamps.end();
+  }
+};
+
+using SubscriberIds = std::set<std::array<uint8_t, RMW_GID_STORAGE_SIZE>>;
+
 class PublisherHarness
 {
 public:
   PublisherHarness(const std::string & name, bool always_send_full_costmap, double period)
-  : costmap_(20, 20, 0.05, 0.0, 0.0, 0)
+  : costmap_(20, 20, 0.05, 0.0, 0.0, 0), topic_name_(name)
   {
     rclcpp::NodeOptions options;
     options.parameter_overrides({rclcpp::Parameter("use_sim_time", true)});
@@ -113,6 +131,45 @@ public:
     waitFor([&] {return counts_.full >= target.full && counts_.updates >= target.updates;});
   }
 
+  // Subscribes to the full grid, and waits until the publisher knows the new subscriber and it has
+  // the latched grid.
+  std::shared_ptr<GridProbe> addFullGridSubscriber()
+  {
+    const auto before = fullGridSubscriberIds();
+    auto probe = makeProbe();
+    waitFor(
+      [&] {
+        return fullGridSubscriberIds().size() == before.size() + 1 && !probe->stamps.empty();
+      });
+    return probe;
+  }
+
+  // Replaces the harness's own full grid subscriber with a new one between two publishes, so the
+  // number of subscribers stays the same. Waits until the publisher's graph shows the swap.
+  std::shared_ptr<GridProbe> replaceFullGridSubscriber()
+  {
+    const auto before = fullGridSubscriberIds();
+    full_sub_.reset();
+    auto probe = makeProbe();
+    waitFor(
+      [&] {
+        const auto now = fullGridSubscriberIds();
+        return now != before && now.size() == before.size() && !probe->stamps.empty();
+      });
+    return probe;
+  }
+
+  // Waits until the probe has a grid stamped with the current sim time.
+  bool waitForCurrentGrid(const GridProbe & probe)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + kDeliveryTimeout;
+    while (!probe.received(now_ns_) && std::chrono::steady_clock::now() < deadline) {
+      executor_.spin_some();
+      std::this_thread::sleep_for(1ms);
+    }
+    return probe.received(now_ns_);
+  }
+
   // Lets any unexpected message arrive, then returns the counts.
   Counts finish()
   {
@@ -125,6 +182,30 @@ public:
   }
 
 private:
+  std::shared_ptr<GridProbe> makeProbe()
+  {
+    auto probe = std::make_shared<GridProbe>();
+    auto qos = rclcpp::QoS(rclcpp::KeepLast(100)).transient_local().reliable();
+    probe->sub = sub_node_->create_subscription<nav_msgs::msg::OccupancyGrid>(
+      topic_name_ + "/costmap", qos,
+      [raw = probe.get()](nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg) {
+        raw->stamps.push_back(rclcpp::Time(msg->header.stamp).nanoseconds());
+      });
+    return probe;
+  }
+
+  SubscriberIds fullGridSubscriberIds()
+  {
+    SubscriberIds ids;
+    for (const auto & info : node_->get_subscriptions_info_by_topic(
+        "/" + topic_name_ +
+        "/costmap"))
+    {
+      ids.insert(info.endpoint_gid());
+    }
+    return ids;
+  }
+
   void setTime(int64_t ns)
   {
     now_ns_ = ns;
@@ -159,6 +240,7 @@ private:
   }
 
   nav2_costmap_2d::Costmap2D costmap_;
+  std::string topic_name_;
   nav2_util::LifecycleNode::SharedPtr node_;
   rclcpp::Node::SharedPtr sub_node_;
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_pub_;
@@ -207,4 +289,39 @@ TEST(CostmapPublisher, AlwaysFullIgnoresPeriod)
   const auto counts = harness.finish();
   EXPECT_EQ(counts.full, kPublishes);
   EXPECT_EQ(counts.updates, 0);
+}
+
+TEST(CostmapPublisher, NewSubscriberGetsCurrentFullGrid)
+{
+  // A period long enough that no periodic full grid is due during the test.
+  PublisherHarness harness("new_subscriber", false, 1000.0);
+  harness.publishStep(1, 0);
+  harness.publishStep(0, 1);
+  harness.publishStep(0, 1);
+
+  // It first gets the latched grid of the first publish; the next publish sends a current one.
+  auto probe = harness.addFullGridSubscriber();
+  harness.publishStep(1, 1);
+  EXPECT_TRUE(harness.waitForCurrentGrid(*probe));
+
+  // Only once: later publishes send updates.
+  harness.publishStep(0, 1);
+  harness.publishStep(0, 1);
+  const auto counts = harness.finish();
+  EXPECT_EQ(counts.full, 2);
+  EXPECT_EQ(counts.updates, 5);
+  EXPECT_EQ(probe->stamps.size(), 2u);
+}
+
+TEST(CostmapPublisher, SubscriberReplacedBetweenPublishesGetsCurrentFullGrid)
+{
+  // The rosbag recorder starting a new bag: one subscriber leaves and another joins between two
+  // publishes, so the number of subscribers does not change.
+  PublisherHarness harness("replaced_subscriber", false, 1000.0);
+  harness.publishStep(1, 0);
+  harness.publishStep(0, 1);
+
+  auto probe = harness.replaceFullGridSubscriber();
+  harness.publishStep(0, 1);
+  EXPECT_TRUE(harness.waitForCurrentGrid(*probe));
 }

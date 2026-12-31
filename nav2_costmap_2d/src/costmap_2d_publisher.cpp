@@ -68,6 +68,7 @@ Costmap2DPublisher::Costmap2DPublisher(
   // Same clock type as clock_->now(), so the two can be subtracted.
   last_full_publish_ = clock_->now();
   logger_ = node->get_logger();
+  node_graph_ = node->get_node_graph_interface();
 
   auto custom_qos = rclcpp::QoS(rclcpp::KeepLast(1)).transient_local().reliable();
 
@@ -199,19 +200,28 @@ void Costmap2DPublisher::publishCostmap()
     saved_origin_x_ != costmap_->getOriginX() ||
     saved_origin_y_ != costmap_->getOriginY();
 
+  // A new subscriber gets a current full grid: the latched one can be up to full_costmap_period
+  // old. Checked on every publish, so the known subscribers stay up to date.
+  const bool new_subscriber = full_costmap_period_ > 0.0 && !always_send_full_costmap_ &&
+    fullGridSubscriberAdded();
+
   // Periodic full grid: only built when someone listens to it.
   bool full_periodic = false;
-  if (!full_required && full_costmap_period_ > 0.0 &&
-    costmap_pub_->get_subscription_count() > 0)
-  {
-    const auto now = clock_->now();
-    full_periodic = !full_costmap_sent_ ||
-      now < last_full_publish_ ||  // time moved backwards, e.g. a switch to sim time
-      (now - last_full_publish_).seconds() >= full_costmap_period_;
+  if (!full_required && full_costmap_period_ > 0.0) {
+    if (new_subscriber) {
+      full_periodic = true;
+    } else if (costmap_pub_->get_subscription_count() > 0) {
+      const auto now = clock_->now();
+      full_periodic = !full_costmap_sent_ ||
+        now < last_full_publish_ ||  // time moved backwards, e.g. a switch to sim time
+        (now - last_full_publish_).seconds() >= full_costmap_period_;
+    }
   }
 
   if (full_required || full_periodic) {
-    if (costmap_pub_->get_subscription_count() > 0) {
+    // A new subscriber can be known from the graph before it is matched: publish anyway, it gets
+    // the grid as the latched message once matched.
+    if (costmap_pub_->get_subscription_count() > 0 || new_subscriber) {
       prepareGrid();
       costmap_pub_->publish(std::move(grid_));
       last_full_publish_ = clock_->now();
@@ -247,6 +257,27 @@ void Costmap2DPublisher::publishCostmap()
   xn_ = yn_ = 0;
   x0_ = costmap_->getSizeInCellsX();
   y0_ = costmap_->getSizeInCellsY();
+}
+
+bool Costmap2DPublisher::fullGridSubscriberAdded()
+{
+  std::set<std::array<uint8_t, RMW_GID_STORAGE_SIZE>> current;
+  try {
+    for (const auto & info : node_graph_->get_subscriptions_info_by_topic(
+        costmap_pub_->get_topic_name()))
+    {
+      current.insert(info.endpoint_gid());
+    }
+  } catch (const std::exception & e) {
+    // The graph can be unavailable during shutdown: keep the known subscribers.
+    RCLCPP_DEBUG(logger_, "Could not list the subscribers of the costmap: %s", e.what());
+    return false;
+  }
+  const bool added = std::any_of(
+    current.begin(), current.end(),
+    [this](const auto & gid) {return full_grid_subscribers_.count(gid) == 0;});
+  full_grid_subscribers_ = std::move(current);
+  return added;
 }
 
 void

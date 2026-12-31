@@ -40,6 +40,9 @@
 #define NAV2_COSTMAP_2D__COSTMAP_2D_PUBLISHER_HPP_
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
+#include <set>
 #include <string>
 #include <memory>
 
@@ -68,8 +71,9 @@ public:
    * @param always_send_full_costmap Publish the full grid on every publish, never an update
    * @param full_costmap_period When not always sending the full grid: also publish the full grid
    * at least every this many seconds, so late subscribers (and bags played from the middle) catch
-   * up. Updates are still published on every publish. 0 (default): full grid only when the size,
-   * resolution or origin changes, as in upstream nav2.
+   * up, and on the next publish after a new subscriber to the full grid appears. Updates are still
+   * published on every publish. 0 (default): full grid only when the size, resolution or origin
+   * changes, as in upstream nav2.
    */
   Costmap2DPublisher(
     const nav2_util::LifecycleNode::WeakPtr & parent,
@@ -166,6 +170,15 @@ private:
   // When the last full grid was published (valid once full_costmap_sent_ is true).
   rclcpp::Time last_full_publish_;
   bool full_costmap_sent_{false};
+
+  /**
+   * @brief Whether a subscriber to the full grid appeared since the last publish. Compares
+   * subscriber IDs, not counts, so a subscriber that replaces another between two publishes
+   * (the rosbag recorder starting a new bag) is not missed.
+   */
+  bool fullGridSubscriberAdded();
+  rclcpp::node_interfaces::NodeGraphInterface::SharedPtr node_graph_;
+  std::set<std::array<uint8_t, RMW_GID_STORAGE_SIZE>> full_grid_subscribers_;
 
   // Publisher for translated costmap values as msg::OccupancyGrid used in visualization
   rclcpp_lifecycle::LifecyclePublisher<nav_msgs::msg::OccupancyGrid>::SharedPtr costmap_pub_;
