@@ -38,6 +38,9 @@ struct OptimizerSettings
   unsigned int iteration_count{0u};
   bool shift_control_sequence{false};
   size_t retry_attempt_limit{0};
+  bool stall_aware_start{false};
+  float stall_linear_threshold{0.01f};
+  float stall_angular_threshold{0.01f};
 };
 
 }  // namespace mppi::models

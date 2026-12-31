@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License. Reserved.
 
+#include <cmath>
 #include <string>
 #include <memory>
 #include <vector>
@@ -488,6 +489,19 @@ nav_msgs::msg::Path SmacPlannerLattice::createPlan(
     }
     last_pose = pose;
     plan.poses.push_back(pose);
+  }
+
+  // With the goal heading enforced, end on the exact goal heading, not its quantized bin:
+  // the controller checks yaw against the last path pose.
+  if (_goal_heading_mode == GoalHeadingMode::DEFAULT && !plan.poses.empty()) {
+    auto & end_pose = plan.poses.back().pose;
+    end_pose.orientation = goal.pose.orientation;
+    if (std::hypot(
+        end_pose.position.x - goal.pose.position.x,
+        end_pose.position.y - goal.pose.position.y) <= costmap->getResolution())
+    {
+      end_pose.position = goal.pose.position;
+    }
   }
 
   // Publish raw path for debug

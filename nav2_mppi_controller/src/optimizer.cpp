@@ -80,6 +80,9 @@ void Optimizer::getParams()
   getParam(s.sampling_std.vy, "vy_std", 0.2f);
   getParam(s.sampling_std.wz, "wz_std", 0.4f);
   getParam(s.retry_attempt_limit, "retry_attempt_limit", 1);
+  getParam(s.stall_aware_start, "stall_aware_start", false);
+  getParam(s.stall_linear_threshold, "stall_linear_threshold", 0.01f);
+  getParam(s.stall_angular_threshold, "stall_angular_threshold", 0.01f);
 
   s.base_constraints.ax_max = fabs(s.base_constraints.ax_max);
   if (s.base_constraints.ax_min > 0.0) {
@@ -130,6 +133,8 @@ void Optimizer::reset()
   control_history_[1] = {0.0f, 0.0f, 0.0f};
   control_history_[2] = {0.0f, 0.0f, 0.0f};
   control_history_[3] = {0.0f, 0.0f, 0.0f};
+  last_command_ = geometry_msgs::msg::Twist();
+  stall_seeding_ = false;
 
   settings_.constraints = settings_.base_constraints;
 
@@ -160,6 +165,7 @@ geometry_msgs::msg::TwistStamped Optimizer::evalControl(
 
   utils::savitskyGolayFilter(control_sequence_, control_history_, settings_);
   auto control = getControlFromSequenceAsTwist(plan.header.stamp);
+  last_command_ = control.twist;
 
   if (settings_.shift_control_sequence) {
     shiftControlSequence();
@@ -204,7 +210,7 @@ void Optimizer::prepare(
   nav2_core::GoalChecker * goal_checker)
 {
   state_.pose = robot_pose;
-  state_.speed = robot_speed;
+  state_.speed = stallAwareSpeed(robot_speed);
   path_ = utils::toTensor(plan);
   costs_.setZero();
   goal_ = goal;
@@ -214,6 +220,31 @@ void Optimizer::prepare(
   critics_data_.motion_model = motion_model_;
   critics_data_.furthest_reached_path_point.reset();
   critics_data_.path_pts_valid.reset();
+}
+
+geometry_msgs::msg::Twist Optimizer::stallAwareSpeed(const geometry_msgs::msg::Twist & robot_speed)
+{
+  const auto & s = settings_;
+  const bool stalled = std::abs(robot_speed.linear.x) < s.stall_linear_threshold &&
+    std::abs(robot_speed.angular.z) < s.stall_angular_threshold;
+  const bool commanding = std::abs(last_command_.linear.x) >= s.stall_linear_threshold ||
+    std::abs(last_command_.angular.z) >= s.stall_angular_threshold;
+  const bool seed_from_command = s.stall_aware_start && stalled && commanding;
+
+  if (seed_from_command != stall_seeding_) {
+    stall_seeding_ = seed_from_command;
+    if (seed_from_command) {
+      RCLCPP_INFO(
+        logger_, "Stall-aware start: no motion while commanding (vx %.3f, wz %.3f); "
+        "seeding from last command", last_command_.linear.x, last_command_.angular.z);
+    } else {
+      RCLCPP_INFO(
+        logger_, "Stall-aware start: moving or no longer commanded, seeding from odometry");
+    }
+  }
+
+  // Ramp from the last command so commands below the drive's stiction can grow past it.
+  return seed_from_command ? last_command_ : robot_speed;
 }
 
 void Optimizer::shiftControlSequence()
